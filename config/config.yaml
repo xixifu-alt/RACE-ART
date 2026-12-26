@@ -1,0 +1,251 @@
+# =============================================================================
+# RACE-ART / GuidedExploration -- unified configuration
+#
+# A single configuration file drives all three target DBMSs.  Section
+# `guided_exploration` holds ONE set of search parameters shared by every
+# target; the only target-specific entries are deployment paths, connection
+# parameters and the optional per-target overrides documented at the bottom.
+# Select the target at run time with:  --dbms {duckdb,postgresql,sqlite}
+#
+# Placeholders: ${dbms} is expanded to the selected target name.
+# =============================================================================
+
+fuzzing:
+  coverage_interval: 300        # coverage checkpoint interval W (attempts)
+  num_initial_sqls: 900         # nominal generation budget N1
+  num_iterations: 600           # nominal mutation budget N2
+  num_features: [2, 8]          # feature count per seed [min, max]
+  min_new_branches_for_seed: 1
+  output_folder: outputs/${dbms}
+  log_level: 3                  # 1=ERROR, 2=INFO, 3=VERBOSE
+  mcts:
+    exploration_weight: 1.414   # only used by the DBMSTesting baseline
+
+# -----------------------------------------------------------------------------
+# Target DBMS.  `targets.<name>` is merged into `target` when that target is
+# selected, so the engine always sees a flat `target` block.
+# Replace the example paths with the locations of your instrumented builds.
+# -----------------------------------------------------------------------------
+target:
+  dbms_type: duckdb                              # default target
+  documentation_folder: config/documentation/${dbms}
+  lcov_path: lcov
+  timeout: 30
+  targets:
+    duckdb:
+      duckdb_path: /opt/coverage/duckdb/bin/duckdb
+      coverage_duckdb_path: /opt/coverage/duckdb/bin/duckdb
+      coverage_build_dir: /opt/coverage/duckdb/build
+      gcov_path: /usr/bin/gcov-12
+      coverage_collect_timeout: 0
+      stop_postgresql_before_run: true
+      postgresql_stop_script: scripts/stop_postgresql.sh
+    postgresql:
+      psql_path: /opt/coverage/postgresql/bin/psql
+      pg_host: ""
+      pg_port: 5432
+      pg_user: postgres
+      pg_password: ""
+      pg_database: postgres
+      coverage_enabled: true
+      coverage_build_dir: /opt/coverage/postgresql/build
+      coverage_collect_script: /opt/coverage/postgresql/collect_coverage.sh
+      gcov_path: /usr/bin/gcov-10
+    sqlite:
+      sqlite_path: /opt/coverage/sqlite/build/sqlite3
+      coverage_sqlite_path: /opt/coverage/sqlite/build/sqlite3
+      coverage_enabled: true
+      coverage_build_dir: /opt/coverage/sqlite/build
+      coverage_collect_script: /opt/coverage/sqlite/build/collect_coverage.sh
+      gcov_path: /usr/bin/gcov-10
+
+# -----------------------------------------------------------------------------
+# LLM.  The API key is read from RACE_API_KEY / OPENAI_API_KEY; never commit it.
+# -----------------------------------------------------------------------------
+llm:
+  model_name: Qwen/Qwen2.5-7B-Instruct
+  api_base_url: https://api.siliconflow.cn/v1
+  api_key: ""
+  request_timeout: 120
+  max_retries: 2
+  max_length: 1024
+  temperature: 0.2
+  batch_size: 1
+  use_hierarchical_selector: true
+  selection_strategy: mixed           # hierarchical / cross_section / mixed
+  use_simple_prompt: false
+  mutation_mode: mcts_rule            # mcts_rule / random_rule / simple_prompt
+
+# -----------------------------------------------------------------------------
+# Search parameters.  Identical for every target unless overridden below.
+# -----------------------------------------------------------------------------
+guided_exploration:
+  # ---- Phase I: region-guided generation ----
+  generation_max_iterations: 900
+  generation_saturation_window: 300
+  generation_temperature: 0.10
+  generation_mode: guided             # guided / simple
+  selection_mode: interleaved         # guided / random / simple
+  rotate_region_after_cycle: true
+  composite_feature_probability: 0.80
+  specific_partition_probability: 0.65
+  use_curated_generation_seeds: false
+  curated_generation_seed_count: 0
+  use_forced_generation_seeds: true
+  visit_all_functional_regions_first: true
+  generation_recovery: true
+
+  # ---- Phase II: seed-rule adaptive mutation ----
+  mutation_mode: mcts_rule            # mcts_rule / random_rule / simple_prompt
+  mutation_temperature: 0.10
+  mutation_max_attempts: 600
+  mutation_max_runtime_seconds: 86400
+  mutation_seed_mode: all             # all / safe_only
+  mutation_seed_gain_alpha: 0.30      # EMA smoothing coefficient alpha
+  mutation_max_queue_size: 64
+  mutation_rule_exploration_probability: 0.50   # epsilon
+  mutation_rule_combo_probability: 0.55
+  mutation_rule_combo_size: 2
+  mutation_query_combo_boost: 0.20
+  mutation_dql_combo_penalty: 0.10
+  mutation_ddl_combo_penalty: 0.05
+  mutation_deep_rule_probability: 0.85
+  mutation_recovery: true
+  force_exploration: false
+  force_max_cases: 0
+  coverage_probe: false
+  short_sprint_mode: false
+  short_sprint_cases: 0
+
+  # ---- Stagnation detection ----
+  mutation_stagnation_rounds: 2
+  mutation_stagnation_check_interval: 300
+  mutation_min_coverage_growth: 1
+  mutation_min_attempts_before_stagnation: 600
+  mutation_branch_focus_after_stagnation: 0    # 0 = focus pool active from the first mutation
+
+  # ---- Shared keyword pools (dialect-agnostic; extend as needed) ----
+  mutation_branch_focus_keywords:
+    - recursive
+    - json
+    - jsonb
+    - exists
+    - case
+    - union
+    - intersect
+    - except
+    - having
+    - cte
+    - subquery
+    - join
+    - lateral
+    - window
+    - qualify
+    - grouping sets
+    - rollup
+    - cube
+    - filter
+    - array
+    - range
+    - unnest
+    - struct
+    - map
+    - macro
+    - copy
+    - read_csv
+    - prepare
+    - transaction
+    - temp
+    - view
+    - catalog
+    - information_schema
+    - enum
+    - ctas
+    - lambda
+    - regexp
+    - date_trunc
+    - histogram
+    - time_bucket
+    - arg_max
+    - semi
+    - anti
+    - alter
+    - trigger
+    - index
+    - constraint
+    - foreign key
+    - generated
+    - upsert
+    - conflict
+    - vacuum
+    - explain
+    - returning
+    - merge
+    - partition
+  mutation_deep_rule_keywords:
+    - recursive
+    - qualify
+    - lateral
+    - distinct on
+    - window
+    - grouping sets
+    - rollup
+    - cube
+    - filter
+    - array
+    - range
+    - multirange
+    - jsonb
+    - xmltable
+    - full text
+    - tablesample
+    - macro
+    - generate_series
+    - unnest
+    - list
+    - struct
+    - map
+    - copy
+    - read_csv
+    - transaction
+    - prepare
+    - catalog
+    - information_schema
+    - enum
+    - ctas
+    - lambda
+    - regexp
+    - date_trunc
+    - histogram
+    - time_bucket
+    - arg_max
+    - returning
+    - merge
+    - partition
+    - exclusion
+    - ordered set
+    - collation
+    - explain
+    - trigger
+    - constraint
+    - foreign key
+    - generated
+    - upsert
+    - conflict
+    - vacuum
+
+  # ---- Recovery / auxiliary budgets ----
+  recovery_max_cases: 64
+  error_memory_max_items: 15
+  mutation_rule_max_examples: 3
+
+  # ---- Optional per-target overrides ----
+  # Anything placed here overrides the shared value for that target only.
+  targets:
+    duckdb:
+      # Deterministic probes used for the DuckDB configuration reported in the
+      # paper; they consume mutation budget like any other attempt.
+      force_exploration: true
+      force_max_cases: 600
+    postgresql:
+      forced_seed_revisit_interval: 24
